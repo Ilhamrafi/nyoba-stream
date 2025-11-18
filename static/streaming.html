@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>HLS Stream</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        /* --- General Setup --- */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            background-color: #f0f4f8; /* Latar belakang netral */
+            display: flex;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        /* --- Main App Container --- */
+        .container {
+            max-width: 1400px;
+            width: 100%;
+            background: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0, 30, 80, 0.08);
+            padding: 24px;
+            box-sizing: border-box;
+        }
+
+        h1 {
+            text-align: center;
+            color: #222;
+            border-bottom: 2px solid #e9ecef;
+            padding-bottom: 15px;
+            margin-top: 0;
+        }
+
+        /* --- 2-Column Layout --- */
+        .content-wrapper {
+            display: flex;
+            flex-wrap: wrap; /* Agar responsif di layar kecil */
+            gap: 20px;
+        }
+
+        .video-section {
+            flex: 2; /* Kolom video lebih besar */
+            min-width: 640px; /* Lebar minimum sebelum pindah */
+        }
+
+        .log-section {
+            flex: 1; /* Kolom log lebih kecil */
+            min-width: 350px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- Video Section Elements --- */
+        #video {
+            width: 100%; /* Responsif */
+            height: auto;
+            background: #000;
+            border-radius: 8px;
+            margin-top: 15px;
+        }
+
+        #controls {
+            display: flex;
+            gap: 10px;
+        }
+
+        #controls button {
+            flex-grow: 1; /* Tombol berbagi ruang */
+            padding: 12px 18px;
+            font-size: 16px;
+            font-weight: 500;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            transition: all 0.2s ease;
+        }
+
+        #controls button:disabled {
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        #btn-start { background: #28a745; color: white; }
+        #btn-stop { background: #dc3545; color: white; }
+        #btn-status { background: #007bff; color: white; }
+
+        #btn-start:hover:not(:disabled) { background: #218838; }
+        #btn-stop:hover:not(:disabled) { background: #c82333; }
+        #btn-status:hover:not(:disabled) { background: #0069d9; }
+
+        #status-bar {
+            margin-top: 15px;
+            padding: 15px;
+            background: #e9ecef; /* Warna lebih lembut */
+            border-radius: 6px;
+            font-weight: 500;
+            color: #333;
+            font-size: 0.95em;
+        }
+
+        /* --- Log Section Elements --- */
+        .log-section h3 {
+            margin: 0 0 10px 0;
+            color: #333;
+        }
+
+        #log {
+            background: #2b303b; /* Warna gelap modern */
+            color: #f0f0f0;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: "Courier New", monospace;
+            font-size: 14px;
+            flex-grow: 1; /* Log mengisi sisa tinggi */
+            overflow-y: scroll;
+            /* Tinggi log diatur agar seimbang dengan video */
+            min-height: 500px; 
+        }
+        
+        /* Log Colors */
+        .log-info { color: #87ceeb; }
+        .log-success { color: #90ee90; }
+        .log-error { color: #f08080; }
+        .log-warn { color: #ffd700; }
+
+        /* --- Responsive Breakpoint --- */
+        @media (max-width: 1024px) {
+            .video-section {
+                min-width: 100%; /* Video section jadi full width */
+            }
+            .log-section {
+                min-width: 100%; /* Log section jadi full width */
+            }
+            #log {
+                min-height: 250px; /* Tinggi log dikurangi */
+                height: 250px;
+            }
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>HLS Stream</h1>
+
+        <div class="content-wrapper">
+
+            <div class="video-section">
+                <div id="controls">
+                    <button id="btn-start" onclick="startStream()">Start Stream</button>
+                    <button id="btn-stop" onclick="stopStream()">Stop Stream</button>
+                    <button id="btn-status" onclick="checkStatus(true)">Check Status (Manual)</button>
+                </div>
+                
+                <div id="status-bar">Status: Idle</div>
+                
+                <video id="video" controls></video>
+            </div>
+
+            <div class="log-section">
+                <div id="log-container">
+                    <h3>Event Log:</h3>
+                    <pre id="log"></pre>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // --- Element References ---
+        const video = document.getElementById('video');
+        const statusBar = document.getElementById('status-bar');
+        const logDiv = document.getElementById('log');
+        const btnStart = document.getElementById('btn-start');
+        const btnStop = document.getElementById('btn-stop');
+
+        // --- Global State ---
+        let hls = new Hls({
+             debug: true, // Aktifkan debug HLS.js untuk log yang lebih detail
+             maxMaxBufferLength: 2 // Batasi buffer maksimal ke 2 detik untuk latensi rendah
+        });
+        
+        let statusPoller = null; // ID untuk setInterval
+        let isStreamLoading = false; // Flag untuk mencegah load berulang
+        const HLS_URL = '/streams/stream.m3u8';
+        const POLLING_INTERVAL = 3000; // Cek status setiap 3 detik
+
+        // --- Helper Functions ---
+        function logMessage(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `[${timestamp}] <span class="log-${type}">${message}</span>\n`;
+            logDiv.scrollTop = logDiv.scrollHeight; // Auto-scroll ke bawah
+        }
+
+        function setUIState(isStreaming) {
+            btnStart.disabled = isStreaming;
+            btnStop.disabled = !isStreaming;
+        }
+
+        // --- API & Player Functions ---
+
+        /**
+         * 1. Memulai stream di server
+         * 2. Memulai polling status
+         */
+        function startStream() {
+            logMessage('Sending API request: POST /api/start-stream', 'info');
+            setUIState(true); // Disable tombol start
+            
+            fetch('/api/start-stream', { method: 'POST' })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        logMessage('Server OK: Stream conversion starting...', 'success');
+                        statusBar.innerText = 'Status: Waiting for server...';
+                        startPolling(); // Mulai cek status
+                    } else {
+                        logMessage(`Server Error: ${data.detail}`, 'error');
+                        setUIState(false);
+                    }
+                })
+                .catch(err => {
+                    logMessage(`Fetch Error: ${err.message}`, 'error');
+                    setUIState(false);
+                });
+        }
+
+        /**
+         * 1. Menghentikan stream di server
+         * 2. Menghentikan polling
+         * 3. Membersihkan HLS player
+         */
+        function stopStream() {
+            logMessage('Sending API request: POST /api/stop-stream', 'info');
+            
+            fetch('/api/stop-stream', { method: 'POST' })
+                .then(r => r.json())
+                .then(data => {
+                    logMessage('Server OK: Stream conversion stopped.', 'success');
+                })
+                .catch(err => {
+                    logMessage(`Fetch Error: ${err.message}`, 'error');
+                });
+            
+            // Lakukan cleanup di sisi klien
+            stopPolling();
+            if (hls) {
+                hls.destroy(); // Hancurkan instance HLS
+                hls = new Hls({ debug: true }); // Buat instance baru untuk nanti
+            }
+            video.src = ''; // Hapus source video
+            statusBar.innerText = 'Status: Idle';
+            isStreamLoading = false;
+            setUIState(false); // Enable tombol start
+        }
+
+        /**
+         * Cek status server. Jika 'is_available' = true dan stream belum di-load,
+         * panggil loadStream().
+         */
+        function checkStatus(isManual = false) {
+            if (isManual) logMessage('Manual check: GET /api/stream-status', 'info');
+            
+            fetch('/api/stream-status')
+                .then(r => r.json())
+                .then(data => {
+                    let age = data.file_age_seconds ? `(${data.file_age_seconds.toFixed(1)}s old)` : '';
+                    statusBar.innerText = `Status: Converting: ${data.is_converting} | Available: ${data.is_available} ${age}`;
+
+                    // Logika inti: load video jika server siap dan kita belum load
+                    if (data.is_available && !isStreamLoading) {
+                        logMessage('Stream is available on server. Loading video...', 'success');
+                        loadStream();
+                        isStreamLoading = true; // Set flag
+                    }
+                    
+                    // Jika server berhenti (misal FFMPEG crash), hentikan polling
+                    if (!data.is_converting && statusPoller) {
+                        logMessage('Server reports conversion is no longer running. Stopping poller.', 'warn');
+                        stopPolling();
+                        setUIState(false);
+                        isStreamLoading = false;
+                    }
+                })
+                .catch(err => {
+                    logMessage(`Status check failed: ${err.message}`, 'error');
+                    stopPolling();
+                    setUIState(false);
+                });
+        }
+
+        /**
+         * Memuat HLS.js, meng-attach ke video, dan setup error handler.
+         */
+        function loadStream() {
+            if (Hls.isSupported()) {
+                logMessage('HLS.js is supported. Attaching media...', 'info');
+                
+                hls.on(Hls.Events.ERROR, function (event, data) {
+                    const errorType = data.type;
+                    const errorDetails = data.details;
+                    const errorFatal = data.fatal;
+
+                    logMessage(`HLS ERROR: Type: ${errorType} | Details: ${errorDetails} | Fatal: ${errorFatal}`, 'error');
+                    
+                    if (errorFatal) {
+                        switch (errorDetails) {
+                            case Hls.ErrorDetails.MANIFEST_LOAD_ERROR:
+                                logMessage('Cannot load manifest. Retrying...', 'warn');
+                                hls.loadSource(HLS_URL); // Coba lagi
+                                break;
+                            case Hls.ErrorDetails.MEDIA_ERROR:
+                                logMessage('Media error detected. Trying to recover...', 'warn');
+                                hls.recoverMediaError();
+                                break;
+                            default:
+                                logMessage('Fatal error. Destroying HLS instance.', 'error');
+                                hls.destroy();
+                                break;
+                        }
+                    }
+                });
+
+                hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                    logMessage('Manifest parsed. Playback should start.', 'success');
+                    video.play();
+                });
+
+                hls.loadSource(HLS_URL);
+                hls.attachMedia(video);
+
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                // Untuk Safari/iOS
+                logMessage('HLS natively supported (Safari?). Setting video.src.', 'info');
+                video.src = HLS_URL;
+                video.addEventListener('loadedmetadata', () => {
+                    video.play();
+                });
+            } else {
+                logMessage('HLS is not supported on this browser.', 'error');
+            }
+        }
+        
+        // --- Polling Functions ---
+        function startPolling() {
+            if (statusPoller) clearInterval(statusPoller); // Hentikan poller lama jika ada
+            logMessage(`Starting status poller (Interval: ${POLLING_INTERVAL}ms)`, 'info');
+            statusPoller = setInterval(checkStatus, POLLING_INTERVAL);
+            checkStatus(); // Panggil sekali langsung
+        }
+        
+        function stopPolling() {
+            if (statusPoller) {
+                logMessage('Stopping status poller.', 'info');
+                clearInterval(statusPoller);
+                statusPoller = null;
+            }
+        }
+        
+        // --- Init ---
+        setUIState(false); // Set kondisi awal tombol
+        logMessage('Test page loaded. Ready to start stream.');
+
+    </script>
+</body>
+</html>
