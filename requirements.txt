@@ -1,0 +1,16 @@
+# requirements.txt
+# Dependencies untuk RTSP to HLS Converter
+
+# Web Framework
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# HTTP Client (untuk testing)
+httpx>=0.25.0
+
+# Utilities
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+
+# Optional untuk production
+gunicorn>=21.0.0  # Production WSGI server
